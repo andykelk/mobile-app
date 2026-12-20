@@ -492,6 +492,7 @@ class LocalPlayerAdapter(
                         elapsedSec = action.position.toDouble(),
                         durationSec = data.queueInfo.currentItem?.track?.duration,
                         speed = data.queueInfo.playbackSpeed,
+                        itemId = data.queueInfo.currentItem?.id,
                     )
                     releaseIfUnconfirmed(queueId, freezeId)
                 }

@@ -135,9 +135,32 @@ class PlayerRequestFactory(
     }
 
     /** Live interpolated position (seconds), falling back to the last server anchor. */
-    private fun PlayerData.effectivePositionSec(): Double =
-        queueInfo?.id?.let(positionTracker::effectiveSec)
+    private fun PlayerData.effectivePositionSec(): Double {
+        val currentItem = queueInfo?.currentItem
+        val media = player.currentMedia
+        // A lagging currentMedia belongs to the item that just ended; the queue already names the next.
+        val mediaStale = currentItem != null &&
+            media?.queueItemId != null &&
+            media.queueItemId != currentItem.id
+        if (mediaStale) {
+            return queueInfo.elapsedTime ?: 0.0
+        }
+        return queueInfo?.id?.let { positionTracker.effectiveSec(it, currentItem?.id) }
             ?: queueInfo?.elapsedTime ?: 0.0
+    }
+
+    /**
+     * Duration of the current queue item. The queue item is the source of truth; a currentMedia
+     * payload from another item is stale and must not clamp or extend this item's seek.
+     */
+    private fun PlayerData.currentItemDurationSec(): Double? {
+        val currentItem = queueInfo?.currentItem
+        val media = player.currentMedia
+        val mediaMatchesItem = media != null &&
+            (currentItem == null || media.queueItemId == null || media.queueItemId == currentItem.id)
+        return currentItem?.track?.duration?.takeIf { it > 0 }
+            ?: media?.duration?.takeIf { mediaMatchesItem && it > 0 }
+    }
 
     /**
      * Preference-gated audiobook/podcast chapters for next/previous navigation.
@@ -181,16 +204,24 @@ class PlayerRequestFactory(
 
     /**
      * Resolves a relative [PlayerAction.SeekBy] into an absolute [PlayerAction.SeekTo],
-     * clamped to `[0, duration]`.
+     * clamped to `[0, duration - margin]` like the server's skip command. Stopping short of
+     * the end lets the item finish on its own instead of a seek racing the next item.
      */
     private fun PlayerAction.SeekBy.toSeekTo(data: PlayerData): PlayerAction.SeekTo {
         val target = (data.effectivePositionSec() + offsetSeconds).coerceAtLeast(0.0)
-            .let { t -> data.player.currentMedia?.duration?.let(t::coerceAtMost) ?: t }
+            .let { t ->
+                data.currentItemDurationSec()?.let { duration ->
+                    t.coerceAtMost((duration - SEEK_END_MARGIN_SECONDS).coerceAtLeast(0.0))
+                } ?: t
+            }
         return PlayerAction.SeekTo(target.toLong())
     }
 
     private companion object {
         /** Previous targets the prior chapter within this start-time grace period. */
         const val PREVIOUS_RESTART_GRACE_SEC = 5
+
+        /** A forward skip stops this far short of the end; the item then finishes normally. */
+        const val SEEK_END_MARGIN_SECONDS = 1.0
     }
 }

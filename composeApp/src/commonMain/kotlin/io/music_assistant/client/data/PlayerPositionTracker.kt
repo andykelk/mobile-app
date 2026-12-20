@@ -88,13 +88,15 @@ class PlayerPositionTracker {
     /**
      * An optimistic position that waits for audio. [server] is the latest server position beneath
      * it. [serverAgreed] is true once the server reported the frozen position, so the server acted
-     * on the command. [id] identifies the freeze for [releaseUnconfirmed].
+     * on the command. [id] identifies the freeze for [releaseUnconfirmed]. [itemId] names the queue
+     * item a seek belongs to, so the seek target is ignored once another item plays.
      */
     data class Freeze(
         val reason: FreezeReason,
         val id: Long,
         val server: Anchor?,
         val serverAgreed: Boolean = false,
+        val itemId: String? = null,
     )
 
     /** A radio stream's report of its song, and the anchor it gives the queue. */
@@ -206,7 +208,8 @@ class PlayerPositionTracker {
         elapsedSec: Double,
         durationSec: Double? = null,
         speed: Double? = null,
-    ): Long = setFrozen(queueId, elapsedSec, durationSec, speed, FreezeReason.SEEK)
+        itemId: String? = null,
+    ): Long = setFrozen(queueId, elapsedSec, durationSec, speed, FreezeReason.SEEK, itemId)
 
     /** Next/Previous boundary; wait for new-stream sync before ticking again. Returns the freeze id. */
     fun setOptimisticTrackChange(
@@ -222,6 +225,7 @@ class PlayerPositionTracker {
         durationSec: Double?,
         speed: Double?,
         reason: FreezeReason,
+        itemId: String? = null,
     ): Long {
         val id = lastFreezeId.updateAndGet { it + 1 }
         val now = currentTimeMillis()
@@ -238,6 +242,7 @@ class PlayerPositionTracker {
                         reason = reason,
                         id = id,
                         server = current?.let { it.freeze?.server ?: it },
+                        itemId = itemId,
                     ),
                 )
             )
@@ -282,8 +287,21 @@ class PlayerPositionTracker {
         combine(anchors, songs) { anchors, songs -> shown(queueId, anchors, songs) }
             .distinctUntilChanged()
 
-    /** O(1) read of latest interpolated position. */
-    fun effectiveSec(queueId: String): Double? = shown(queueId, anchors.value, songs.value)?.effectiveNow()
+    /**
+     * O(1) read of latest interpolated position. With [itemId], a seek freeze from another item
+     * falls back to the server anchor beneath it, so the next skip does not start at the old
+     * item's position.
+     */
+    fun effectiveSec(queueId: String, itemId: String? = null): Double? {
+        val anchor = shown(queueId, anchors.value, songs.value) ?: return null
+        val freeze = anchor.freeze
+        val staleSeek = freeze != null &&
+            freeze.reason == FreezeReason.SEEK &&
+            itemId != null &&
+            freeze.itemId != null &&
+            freeze.itemId != itemId
+        return (if (staleSeek) freeze.server else anchor)?.effectiveNow()
+    }
 
     /** The song's anchor over the queue's, except while an optimistic freeze holds the queue. */
     private fun shown(queueId: String, anchors: Map<String, Anchor>, songs: Map<String, Song>): Anchor? {

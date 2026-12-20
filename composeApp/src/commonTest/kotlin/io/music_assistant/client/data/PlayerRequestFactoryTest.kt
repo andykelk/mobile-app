@@ -1,9 +1,11 @@
 package io.music_assistant.client.data
 
 import io.music_assistant.client.data.model.client.Chapter
+import io.music_assistant.client.data.model.client.MediaType
 import io.music_assistant.client.data.model.client.Metadata
 import io.music_assistant.client.data.model.client.Player
 import io.music_assistant.client.data.model.client.PlayerData
+import io.music_assistant.client.data.model.client.PlayerMedia
 import io.music_assistant.client.data.model.client.PlayerType
 import io.music_assistant.client.data.model.client.Queue
 import io.music_assistant.client.data.model.client.QueueInfo
@@ -133,6 +135,59 @@ class PlayerRequestFactoryTest {
         assertEquals(
             PlayerAction.SeekTo(100L),
             resolveAt(150.0, podcastEpisodeWithChapters(), PlayerAction.Previous),
+        )
+    }
+
+    @Test
+    fun seekByClampsToCurrentQueueItemDurationMinusOneSecond() {
+        val episode = testPodcastEpisode().copy(duration = 1800.0)
+        assertEquals(
+            PlayerAction.SeekTo(1799L),
+            resolveAt(1795.0, episode, PlayerAction.SeekBy(30)),
+        )
+        assertEquals(
+            PlayerAction.SeekTo(130L),
+            resolveAt(100.0, episode, PlayerAction.SeekBy(30)),
+        )
+    }
+
+    @Test
+    fun seekByIgnoresStaleCurrentMediaFromAnotherItem() {
+        val tracker = PlayerPositionTracker()
+        tracker.setAnchor(queueId = queueId, elapsedSec = 1799.0, isPlaying = false)
+        tracker.setOptimisticSeek(queueId = queueId, elapsedSec = 1799.0, itemId = "old-item")
+        tracker.setAnchor(queueId = queueId, elapsedSec = 0.0)
+        val preferences = UserPreferences(FakePreferencesClient()).apply { runBlocking { refresh() } }
+        val data = playerDataWith(testPodcastEpisode().copy(duration = 1200.0)).let { pd ->
+            val queue = pd.queue as DataState.Data
+            pd.copy(
+                player = pd.player.copy(
+                    currentMedia = PlayerMedia(
+                        title = "previous",
+                        artist = null,
+                        album = null,
+                        imageUrl = null,
+                        duration = 1800.0,
+                        queueId = queueId,
+                        queueItemId = "old-item",
+                        mediaType = MediaType.PODCAST_EPISODE,
+                        uri = null,
+                    ),
+                ),
+                queue = DataState.Data(
+                    queue.data.copy(
+                        info = queue.data.info.copy(
+                            currentItem = queue.data.info.currentItem?.copy(id = "new-item"),
+                            elapsedTime = 0.0,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        assertEquals(
+            PlayerAction.SeekTo(30L),
+            PlayerRequestFactory(tracker, preferences).resolve(data, PlayerAction.SeekBy(30)),
         )
     }
 

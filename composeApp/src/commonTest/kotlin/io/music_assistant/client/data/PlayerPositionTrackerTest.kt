@@ -273,6 +273,29 @@ class PlayerPositionTrackerTest {
     }
 
     @Test
+    fun aSeekFreezeFromAnotherItemFallsBackToTheServerPosition() {
+        val tracker = PlayerPositionTracker()
+        val queueId = "queue"
+        tracker.setAnchor(queueId = queueId, elapsedSec = 1799.0, isPlaying = false)
+        tracker.setOptimisticSeek(queueId = queueId, elapsedSec = 1799.0, itemId = "item-a")
+        tracker.setAnchor(queueId = queueId, elapsedSec = 0.0)
+
+        assertEquals(0.0, tracker.effectiveSec(queueId, itemId = "item-b"))
+        assertEquals(1799.0, tracker.effectiveSec(queueId, itemId = "item-a"))
+    }
+
+    @Test
+    fun aTrackChangeFreezeStillHoldsForTheNewItem() {
+        val tracker = PlayerPositionTracker()
+        val queueId = "queue"
+        tracker.setAnchor(queueId = queueId, elapsedSec = 53.0, isPlaying = true)
+        tracker.setOptimisticTrackChange(queueId = queueId, elapsedSec = 0.0)
+        tracker.setAnchor(queueId = queueId, elapsedSec = 5.0)
+
+        assertEquals(0.0, tracker.effectiveSec(queueId, itemId = "item-b"))
+    }
+
+    @Test
     fun aTrackChangeFreezeHoldsOverTheRadioSong() {
         val tracker = PlayerPositionTracker()
         val queueId = "queue"
